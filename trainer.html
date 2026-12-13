@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="sandstone">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cipher Desk - Trainer</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  #lamp { width:56px; height:56px; border-radius:50%; border:1px solid var(--line); margin:16px auto 0; background:transparent; transition:background .03s, box-shadow .03s; }
+  #lamp.on { background:var(--accent); box-shadow:0 0 28px var(--accent); }
+  .row { display:flex; align-items:center; gap:10px; margin-top:12px; font-size:14px; }
+  .row input[type=checkbox] { width:auto; }
+  input[type=range] { padding:0; border:0; }
+  .btns { display:flex; gap:8px; }
+  .btns .go { margin-top:16px; }
+  .alt { background:transparent; color:var(--text); border:1px solid var(--line); }
+  #score { margin-top:16px; font-family:ui-monospace,Consolas,monospace; font-size:13px; color:var(--muted); letter-spacing:.06em; }
+  #answer { text-transform:uppercase; text-align:center; font-size:22px; letter-spacing:.2em; }
+  #out.good { color:#2e6b34; border-color:#2e6b34; }
+  #out.bad { color:#9a2a2a; border-color:#9a2a2a; }
+</style>
+</head>
+<body>
+<div class="blob b1"></div>
+<div class="blob b2"></div>
+
+<div class="card">
+  <header>
+    <h1>Cipher desk</h1>
+    <div class="themes">
+      <button data-t="sandstone" style="background:#7a3b1e" title="Sandstone" aria-label="Sandstone theme"></button>
+      <button data-t="limestone" style="background:#2d4a63" title="Limestone" aria-label="Limestone theme"></button>
+    </div>
+  </header>
+
+  <nav>
+    <a href="index.html">Translator</a>
+    <a href="audio.html">Audio</a>
+    <a href="trainer.html" class="active">Trainer</a>
+  </nav>
+
+  <label for="mode">PRACTICE</label>
+  <select id="mode">
+    <option value="letters">Letters</option>
+    <option value="numbers">Numbers</option>
+    <option value="both">Letters and numbers</option>
+  </select>
+
+  <label for="speed" id="speedLabel">SPEED: 10 WPM</label>
+  <input type="range" id="speed" min="5" max="25" value="10">
+
+  <div class="row">
+    <input type="checkbox" id="flash" checked>
+    <label for="flash" style="margin:0">Flash the light</label>
+  </div>
+
+  <div class="btns">
+    <button class="go" id="playBtn">Play code</button>
+    <button class="go alt" id="replayBtn">Replay</button>
+  </div>
+
+  <div id="lamp"></div>
+
+  <label for="answer">YOUR ANSWER</label>
+  <input id="answer" maxlength="1" autocomplete="off" placeholder="?">
+
+  <button class="go" id="checkBtn">Check</button>
+  <div id="out">Press "Play code" to start.</div>
+  <div id="score">SCORE: 0 / 0</div>
+</div>
+
+<script src="theme.js"></script>
+<script>
+var el = function (id) { return document.getElementById(id); };
+
+var MORSE = {
+  A:".-",B:"-...",C:"-.-.",D:"-..",E:".",F:"..-.",G:"--.",H:"....",I:"..",J:".---",
+  K:"-.-",L:".-..",M:"--",N:"-.",O:"---",P:".--.",Q:"--.-",R:".-.",S:"...",T:"-",
+  U:"..-",V:"...-",W:".--",X:"-..-",Y:"-.--",Z:"--..",
+  "0":"-----","1":".----","2":"..---","3":"...--","4":"....-",
+  "5":".....","6":"-....","7":"--...","8":"---..","9":"----."
+};
+
+var ctx = null, osc = null, gain = null, timers = [];
+var current = "", right = 0, total = 0, answered = true;
+
+function pool() {
+  var m = el("mode").value;
+  var letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  var numbers = "0123456789";
+  return m === "letters" ? letters : m === "numbers" ? numbers : letters + numbers;
+}
+
+function stopAll() {
+  timers.forEach(clearTimeout);
+  timers = [];
+  if (gain) gain.gain.value = 0;
+  el("lamp").classList.remove("on");
+}
+
+function tone(on) {
+  if (gain) gain.gain.value = on ? 0.3 : 0;
+  if (el("flash").checked) el("lamp").classList.toggle("on", on);
+}
+
+function playCode(letter) {
+  stopAll();
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    osc = ctx.createOscillator();
+    gain = ctx.createGain();
+    osc.frequency.value = 600;
+    gain.gain.value = 0;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+  }
+  if (ctx.state === "suspended") ctx.resume();
+
+  var unit = 1200 / Number(el("speed").value);
+  var t = 0;
+  function at(ms, fn) { timers.push(setTimeout(fn, ms)); }
+
+  MORSE[letter].split("").forEach(function (ch) {
+    var len = ch === "." ? unit : unit * 3;
+    at(t, function () { tone(true); });
+    at(t + len, function () { tone(false); });
+    t += len + unit;
+  });
+}
+
+function newCode() {
+  var p = pool();
+  var next;
+  do { next = p.charAt(Math.floor(Math.random() * p.length)); } while (next === current && p.length > 1);
+  current = next;
+  answered = false;
+  el("out").className = "";
+  el("out").textContent = "Listening... type what you heard.";
+  el("answer").value = "";
+  el("answer").focus();
+  playCode(current);
+}
+
+function check() {
+  if (!current) { el("out").textContent = 'Press "Play code" first.'; return; }
+  if (answered) { el("out").textContent = 'Press "Play code" for a new one.'; return; }
+  var guess = el("answer").value.toUpperCase();
+  if (!guess) return;
+  answered = true;
+  total++;
+  if (guess === current) {
+    right++;
+    el("out").className = "good";
+    el("out").textContent = "Correct! " + current + "  " + MORSE[current];
+  } else {
+    el("out").className = "bad";
+    el("out").textContent = "Not quite. It was " + current + "  " + MORSE[current];
+  }
+  el("score").textContent = "SCORE: " + right + " / " + total;
+}
+
+el("speed").addEventListener("input", function () {
+  el("speedLabel").textContent = "SPEED: " + el("speed").value + " WPM";
+});
+el("mode").addEventListener("change", function () { current = ""; answered = true; });
+el("playBtn").addEventListener("click", newCode);
+el("replayBtn").addEventListener("click", function () { if (current) playCode(current); });
+el("checkBtn").addEventListener("click", check);
+el("answer").addEventListener("keydown", function (e) {
+  if (e.key === "Enter") { answered ? newCode() : check(); }
+});
+</script>
+</body>
+</html>

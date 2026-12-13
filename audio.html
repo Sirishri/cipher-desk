@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="sandstone">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cipher Desk - Audio</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  #lamp { width:56px; height:56px; border-radius:50%; border:1px solid var(--line); margin:16px auto 0; background:transparent; transition:background .03s, box-shadow .03s; }
+  #lamp.on { background:var(--accent); box-shadow:0 0 28px var(--accent); }
+  .row { display:flex; align-items:center; gap:10px; margin-top:12px; font-size:14px; }
+  .row input[type=checkbox] { width:auto; }
+  input[type=range] { padding:0; border:0; }
+  .btns { display:flex; gap:8px; }
+  .btns .go { margin-top:16px; }
+  .stop { background:transparent !important; color:var(--text); border:1px solid var(--line); box-shadow:none !important; }
+  .listen { margin-top:32px; padding-top:8px; border-top:1px solid var(--line); }
+  .hint { font-size:13px; color:var(--muted); line-height:1.5; margin:0 0 4px; }
+  #dStatus { font-size:13px; color:var(--muted); margin-top:10px; }
+  .tape { margin-top:8px; border:1px dashed var(--line); border-radius:10px; padding:12px; min-height:52px; font-family:ui-monospace,Consolas,monospace; font-size:15px; color:var(--muted); white-space:pre-wrap; word-break:break-word; }
+</style>
+</head>
+<body>
+<div class="blob b1"></div>
+<div class="blob b2"></div>
+
+<div class="card">
+  <header>
+    <h1>Cipher Desk</h1>
+    <div class="themes">
+      <button data-t="sandstone" style="background:#7a3b1e" title="Sandstone" aria-label="Sandstone theme"></button>
+      <button data-t="limestone" style="background:#2d4a63" title="Limestone" aria-label="Limestone theme"></button>
+    </div>
+  </header>
+
+  <nav>
+    <a href="index.html">Translator</a>
+    <a href="audio.html" class="active">Audio</a>
+    <a href="trainer.html">Trainer</a>
+  </nav>
+
+  <label for="text">MESSAGE</label>
+  <textarea id="text" rows="3" placeholder="Type text, e.g. SOS">SOS</textarea>
+
+  <label for="speed" id="speedLabel">SPEED: 15 WPM</label>
+  <input type="range" id="speed" min="5" max="30" value="15">
+
+  <div class="row">
+    <input type="checkbox" id="flash" checked>
+    <label for="flash" style="margin:0">Flash the light</label>
+  </div>
+
+  <div class="btns">
+    <button class="go" id="playBtn">Play</button>
+    <button class="go stop" id="stopBtn">Stop</button>
+    <button class="go stop" id="wavBtn">Save as WAV</button>
+  </div>
+
+  <div id="lamp"></div>
+  <div id="out"></div>
+
+  <div class="listen">
+    <label>DECODE AN AUDIO FILE</label>
+    <p class="hint">Choose an audio file of Morse beeps (WAV, MP3, M4A). Try the file from "Save as WAV" above.</p>
+    <input type="file" id="dFile" accept="audio/*">
+    <div id="dStatus">No file chosen.</div>
+
+    <label>MORSE HEARD</label>
+    <div class="tape" id="dMorse"></div>
+
+    <label>DECODED MESSAGE</label>
+    <div class="tape" id="dText"></div>
+  </div>
+</div>
+
+<script src="theme.js"></script>
+<script>
+var el = function (id) { return document.getElementById(id); };
+
+var MORSE = {
+  A:".-",B:"-...",C:"-.-.",D:"-..",E:".",F:"..-.",G:"--.",H:"....",I:"..",J:".---",
+  K:"-.-",L:".-..",M:"--",N:"-.",O:"---",P:".--.",Q:"--.-",R:".-.",S:"...",T:"-",
+  U:"..-",V:"...-",W:".--",X:"-..-",Y:"-.--",Z:"--..",
+  "0":"-----","1":".----","2":"..---","3":"...--","4":"....-",
+  "5":".....","6":"-....","7":"--...","8":"---..","9":"----."
+};
+var REVERSE = {};
+Object.keys(MORSE).forEach(function (k) { REVERSE[MORSE[k]] = k; });
+
+/* ---------- encoder (text to beeps) ---------- */
+var ctx = null, osc = null, gain = null, timers = [];
+
+function toMorse(text) {
+  return text.toUpperCase().split("").map(function (c) {
+    if (c === " ") return "/";
+    return MORSE[c] || "";
+  }).filter(Boolean).join(" ");
+}
+
+function stopAll() {
+  timers.forEach(clearTimeout);
+  timers = [];
+  if (gain) gain.gain.value = 0;
+  el("lamp").classList.remove("on");
+}
+
+function tone(on) {
+  if (gain) gain.gain.value = on ? 0.3 : 0;
+  if (el("flash").checked) el("lamp").classList.toggle("on", on);
+}
+
+function play() {
+  stopAll();
+  var code = toMorse(el("text").value);
+  el("out").textContent = code;
+  if (!code) return;
+
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    osc = ctx.createOscillator();
+    gain = ctx.createGain();
+    osc.frequency.value = 600;
+    gain.gain.value = 0;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+  }
+  if (ctx.state === "suspended") ctx.resume();
+
+  var unit = 1200 / Number(el("speed").value);
+  var t = 0;
+  function at(ms, fn) { timers.push(setTimeout(fn, ms)); }
+
+  code.split("").forEach(function (ch) {
+    if (ch === "." || ch === "-") {
+      var len = ch === "." ? unit : unit * 3;
+      at(t, function () { tone(true); });
+      at(t + len, function () { tone(false); });
+      t += len + unit;
+    } else if (ch === " ") {
+      t += unit * 2;
+    } else if (ch === "/") {
+      t += unit * 3;
+    }
+  });
+}
+
+function makeWav() {
+  var code = toMorse(el("text").value);
+  el("out").textContent = code;
+  if (!code) return;
+  var unit = 1200 / Number(el("speed").value);
+  var sr = 22050;
+  var ev = [[0, 300]];
+  code.split("").forEach(function (ch) {
+    if (ch === "." || ch === "-") {
+      ev.push([1, ch === "." ? unit : unit * 3]);
+      ev.push([0, unit]);
+    } else if (ch === " ") {
+      ev.push([0, unit * 2]);
+    } else if (ch === "/") {
+      ev.push([0, unit * 3]);
+    }
+  });
+  ev.push([0, 300]);
+
+  var counts = ev.map(function (e) { return Math.round(e[1] * sr / 1000); });
+  var total = counts.reduce(function (a, b) { return a + b; }, 0);
+  var pcm = new Int16Array(total);
+  var pos = 0;
+  ev.forEach(function (e, idx) {
+    var n = counts[idx];
+    if (e[0]) {
+      var ramp = Math.round(sr * 0.004);
+      for (var i = 0; i < n; i++) {
+        var env = Math.min(1, i / ramp, (n - i) / ramp);
+        pcm[pos + i] = Math.round(Math.sin(2 * Math.PI * 600 * (pos + i) / sr) * 0.6 * 32767 * env);
+      }
+    }
+    pos += n;
+  });
+
+  var buf = new ArrayBuffer(44 + pcm.length * 2);
+  var v = new DataView(buf);
+  function str(o, s) { for (var k = 0; k < s.length; k++) v.setUint8(o + k, s.charCodeAt(k)); }
+  str(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  for (var j = 0; j < pcm.length; j++) v.setInt16(44 + j * 2, pcm[j], true);
+
+  var blob = new Blob([buf], { type: "audio/wav" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "morse.wav";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+el("speed").addEventListener("input", function () {
+  el("speedLabel").textContent = "SPEED: " + el("speed").value + " WPM";
+});
+el("playBtn").addEventListener("click", play);
+el("stopBtn").addEventListener("click", stopAll);
+el("wavBtn").addEventListener("click", makeWav);
+
+/* ---------- decoder (audio file to text) ---------- */
+function goertzel(x, start, len, freq, sr) {
+  var coeff = 2 * Math.cos(2 * Math.PI * freq / sr);
+  var s1 = 0, s2 = 0;
+  for (var i = 0; i < len; i++) {
+    var s0 = x[start + i] + coeff * s1 - s2;
+    s2 = s1; s1 = s0;
+  }
+  return s1 * s1 + s2 * s2 - coeff * s1 * s2;
+}
+
+function findFreq(x, sr) {
+  var best = 600, bestP = -1, N = 2048;
+  for (var f = 300; f <= 1200; f += 20) {
+    var m = 0;
+    for (var s = 0; s + N < x.length; s += N * 2) {
+      var p = goertzel(x, s, N, f, sr);
+      if (p > m) m = p;
+    }
+    if (m > bestP) { bestP = m; best = f; }
+  }
+  return best;
+}
+
+function cleanRuns(runs, minMs) {
+  var changed = true;
+  while (changed) {
+    changed = false;
+    for (var i = 0; i < runs.length; i++) {
+      if (runs[i].ms < minMs && runs.length > 1) {
+        var r = runs[i];
+        if (i > 0 && i < runs.length - 1) {
+          runs[i - 1].ms += r.ms + runs[i + 1].ms;
+          runs.splice(i, 2);
+        } else if (i === 0) {
+          runs[1].ms += r.ms;
+          runs.splice(0, 1);
+        } else {
+          runs[i - 1].ms += r.ms;
+          runs.splice(i, 1);
+        }
+        changed = true;
+        break;
+      }
+    }
+  }
+  return runs;
+}
+
+function median(a) {
+  var b = a.slice().sort(function (p, q) { return p - q; });
+  return b[Math.floor(b.length / 2)];
+}
+
+function analyse(x, sr) {
+  var f = findFreq(x, sr);
+  var win = Math.round(sr * 0.012), hop = Math.round(sr * 0.005);
+  var hopMs = hop * 1000 / sr;
+  var env = [];
+  for (var s = 0; s + win < x.length; s += hop) {
+    env.push(Math.sqrt(Math.max(0, goertzel(x, s, win, f, sr))));
+  }
+  if (env.length < 10) return { error: "That audio is too short." };
+
+  var sorted = env.slice().sort(function (a, b) { return a - b; });
+  var ref = sorted[Math.floor(sorted.length * 0.98)];
+  var low = sorted[Math.floor(sorted.length * 0.1)];
+  if (!ref || ref < low * 3) return { error: "No clear beeps found in this audio." };
+  var thr = ref * 0.4;
+
+  var runs = [], cur = env[0] > thr, n = 1;
+  for (var i = 1; i < env.length; i++) {
+    var st = env[i] > thr;
+    if (st === cur) { n++; }
+    else { runs.push({ on: cur, ms: n * hopMs }); cur = st; n = 1; }
+  }
+  runs.push({ on: cur, ms: n * hopMs });
+  runs = cleanRuns(runs, 18);
+  while (runs.length && !runs[0].on) runs.shift();
+  while (runs.length && !runs[runs.length - 1].on) runs.pop();
+
+  var ons = [], offs = [];
+  runs.forEach(function (r) { (r.on ? ons : offs).push(r.ms); });
+  if (!ons.length) return { error: "No clear beeps found in this audio." };
+
+  var onMin = Math.min.apply(null, ons), onMax = Math.max.apply(null, ons);
+  var unit;
+  if (onMax / onMin >= 2) {
+    unit = median(ons.filter(function (d) { return d < onMin * 1.8; }));
+  } else if (offs.length) {
+    var offMin = Math.min.apply(null, offs);
+    unit = median(offs.filter(function (d) { return d < offMin * 1.8; }));
+  } else {
+    unit = onMin;
+  }
+
+  var sym = "", morse = "", text = "";
+  function flush() {
+    if (sym) { morse += sym + " "; text += REVERSE[sym] || "?"; sym = ""; }
+  }
+  runs.forEach(function (r) {
+    if (r.on) {
+      sym += r.ms < unit * 2 ? "." : "-";
+    } else if (r.ms >= unit * 2) {
+      flush();
+      if (r.ms >= unit * 5) { morse += "/ "; text += " "; }
+    }
+  });
+  flush();
+  return { morse: morse, text: text, freq: f, unit: unit };
+}
+
+async function decodeFile(file) {
+  el("dMorse").textContent = "";
+  el("dText").textContent = "";
+  el("dStatus").textContent = "Reading the audio...";
+  try {
+    var arr = await file.arrayBuffer();
+    var c = new (window.AudioContext || window.webkitAudioContext)();
+    var ab = await c.decodeAudioData(arr);
+    c.close();
+    var x = ab.getChannelData(0);
+    if (ab.numberOfChannels > 1) {
+      var y = ab.getChannelData(1), mix = new Float32Array(x.length);
+      for (var j = 0; j < x.length; j++) mix[j] = (x[j] + y[j]) / 2;
+      x = mix;
+    }
+    var res = analyse(x, ab.sampleRate);
+    if (res.error) { el("dStatus").textContent = res.error; return; }
+    el("dMorse").textContent = res.morse;
+    el("dText").textContent = res.text;
+    el("dStatus").textContent = "Done. Tone about " + res.freq + " Hz, speed about " + Math.round(1200 / res.unit) + " WPM.";
+  } catch (e) {
+    el("dStatus").textContent = "Could not read that file. Try a WAV or MP3.";
+  }
+}
+
+el("dFile").addEventListener("change", function () {
+  if (el("dFile").files.length) decodeFile(el("dFile").files[0]);
+});
+</script>
+</body>
+</html>
